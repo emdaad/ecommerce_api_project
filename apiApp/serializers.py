@@ -1,7 +1,7 @@
 from rest_framework import serializers 
 from django.contrib.auth import get_user_model
 from .models import Cart, CartItem, CustomerAddress, Order, OrderItem, Product, Category, ProductRating, Review, Wishlist
-
+import html
 
 
 
@@ -25,6 +25,9 @@ class ReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = Review 
         fields = ["id", "user", "rating", "review", "created", "updated"]
+
+    def validate_review(self, value):
+        return html.escape(value.strip())    
 
 
 class ProductRatingSerializer(serializers.ModelSerializer):
@@ -172,6 +175,17 @@ class CustomerAddressSerializer(serializers.ModelSerializer):
         model = CustomerAddress
         fields = "__all__"
 
+    def validate_street(self, value):
+        return html.escape(value.strip())
+
+    def validate_city(self, value):
+        return html.escape(value.strip())
+
+    def validate_state(self, value):
+        return html.escape(value.strip())
+
+    def validate_phone(self, value):
+        return ''.join(filter(str.isdigit, value))[:13]
 
 class SimpleCartSerializer(serializers.ModelSerializer):
     num_of_items = serializers.SerializerMethodField()

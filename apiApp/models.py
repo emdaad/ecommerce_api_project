@@ -2,16 +2,13 @@ from django.conf import settings
 from django.db import models
 from django.utils.text import slugify
 from django.contrib.auth.models import AbstractUser
+from django.contrib.auth import get_user_model
+User = get_user_model()
 
 # Create your models here.
 
 
-class CustomUser(AbstractUser):
-    email = models.EmailField(unique=True)
-    profile_picture_url = models.URLField(blank=True, null=True)
 
-    def __str__(self):
-        return self.email
     
 
 class Category(models.Model):

@@ -3,9 +3,11 @@ from django.conf import settings
 from django.shortcuts import render
 from django.contrib.auth import get_user_model
 from django.db.models import Q
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view,  permission_classes
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+
 from .models import Cart, CartItem, Category, CustomerAddress, Order, OrderItem, Product, Review, Wishlist
 from .serializers import CartItemSerializer, CartSerializer, CategoryDetailSerializer, CategoryListSerializer, CustomerAddressSerializer, OrderSerializer, ProductListSerializer, ProductDetailSerializer, ReviewSerializer, SimpleCartSerializer, UserSerializer, WishlistSerializer
 
@@ -13,7 +15,9 @@ from .serializers import CartItemSerializer, CartSerializer, CategoryDetailSeria
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 
-# Create your views here.
+
+
+
 stripe.api_key = settings.STRIPE_SECRET_KEY
 endpoint_secret = settings.WEBHOOK_SECRET
 
@@ -81,21 +85,26 @@ def update_cartitem_quantity(request):
 
 @api_view(["POST"])
 def add_review(request):
-    
     product_id = request.data.get("product_id")
-    email = request.data.get("email")
     rating = request.data.get("rating")
     review_text = request.data.get("review")
 
-    product = Product.objects.get(id=product_id)
-    user = User.objects.get(email=email)
+    if not product_id or not rating:
+        return Response({"error": "Product ID and rating are required."}, status=status.HTTP_400_BAD_REQUEST)
 
-    if Review.objects.filter(product=product, user=user).exists():
-        return Response({"error": "You already dropped a review for this product"}, status=400)
+    try:
+        product = Product.objects.get(id=product_id)
+    except Product.DoesNotExist:
+        return Response({"error": "Product not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    review  = Review.objects.create(product=product, user=user, rating=rating, review=review_text)
-    serializer = ReviewSerializer(review)
-    return Response(serializer.data)
+    review = Review.objects.create(
+        user=request.user,
+        product=product,
+        rating=rating,
+        review=review_text 
+    )
+
+    return Response({"message": "Review added successfully."}, status=status.HTTP_201_CREATED)
 
 
 @api_view(['PUT'])
@@ -133,7 +142,8 @@ def add_to_wishlist(request):
     email = request.data.get("email")
     product_id = request.data.get("product_id")
 
-    user = User.objects.get(email=email)
+    user = request.user
+
     product = Product.objects.get(id=product_id) 
 
     wishlist = Wishlist.objects.filter(user=user, product=product)
@@ -285,12 +295,9 @@ def create_user(request):
 
 
 @api_view(["GET"])
-def existing_user(request, email):
-    try:
-        User.objects.get(email=email)
-        return Response({"exists": True}, status=status.HTTP_200_OK)
-    except User.DoesNotExist:
-        return Response({"exists": False}, status=status.HTTP_404_NOT_FOUND)
+def check_existing_user(request, email):
+    exists = User.objects.filter(email=email).exists()
+    return Response({'exists': exists})
 
 
 @api_view(['GET'])
@@ -302,59 +309,66 @@ def get_orders(request):
 
 
 @api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def add_address(request):
-    email = request.data.get("email")
+    user = request.user 
+
     street = request.data.get("street")
     city = request.data.get("city")
     state = request.data.get("state")
     phone = request.data.get("phone")
 
-    if not email:
-        return Response({"error": "Email is required"}, status=400)
-    
-    customer = User.objects.get(email=email)
+    if not all([street, city, state, phone]):
+        return Response({"error": "All fields are required."}, status=400)
 
     address, created = CustomerAddress.objects.get_or_create(
-        customer=customer)
-    address.email = email 
-    address.street = street 
-    address.city = city 
+        customer=user 
+    )
+    address.street = street
+    address.city = city
     address.state = state
-    address.phone = phone 
+    address.phone = phone
     address.save()
 
     serializer = CustomerAddressSerializer(address)
-    return Response(serializer.data)
+    return Response(serializer.data, status=201)
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def get_address(request):
-    email = request.query_params.get("email") 
-    address = CustomerAddress.objects.filter(customer__email=email)
-    if address.exists():
-        address = address.last()
+    try:
+        address = CustomerAddress.objects.get(customer=request.user)
         serializer = CustomerAddressSerializer(address)
-        return Response(serializer.data, status=status.HTTP_200_OK)
-    return Response({"error": "Address not found"}, status=200)
+        return Response(serializer.data)
+    except CustomerAddress.DoesNotExist:
+        return Response({"error": "Address not found"}, status=404)
+
 
 
 @api_view(["GET"])
 def my_wishlists(request):
-    email = request.query_params.get("email")
-    wishlists = Wishlist.objects.filter(user__email=email)
+    user = request.user
+    wishlists = Wishlist.objects.filter(user=user)
     serializer = WishlistSerializer(wishlists, many=True)
     return Response(serializer.data)
 
 
 @api_view(["GET"])
 def product_in_wishlist(request):
-    email = request.query_params.get("email")
     product_id = request.query_params.get("product_id")
 
-    if Wishlist.objects.filter(product__id=product_id, user__email=email).exists():
-        return Response({"product_in_wishlist": True})
-    return Response({"product_in_wishlist": False})
+    if not product_id:
+        return Response({"error": "Product ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+    try:
+        product = Product.objects.get(id=product_id)
+    except Product.DoesNotExist:
+        return Response({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    in_wishlist = Wishlist.objects.filter(user=request.user, product=product).exists()
+
+    return Response({"product_in_wishlist": in_wishlist})
 
 
 @api_view(['GET'])
